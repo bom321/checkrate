@@ -57,7 +57,18 @@ def _cookie_kwargs(env: dict | None = None) -> dict:
     return {"max_age": max_age_days * 24 * 3600, "same_site": "lax", "https_only": secure}
 
 
-app = FastAPI(title="CheckRate — Deposit Rate Dashboard")
+def _docs_enabled(env=None) -> bool:
+    """/docs /redoc /openapi.json เปิดเฉพาะตอนพัฒนา (ENABLE_DOCS=1) — ค่าเริ่มต้นปิด
+    เพราะ openapi.json แจกแจง endpoint แอดมินทั้งหมดให้คนนอกเห็น"""
+    env = os.environ if env is None else env
+    return (env.get("ENABLE_DOCS", "") or "").strip().lower() in ("1", "true", "yes")
+
+
+_docs = _docs_enabled()
+app = FastAPI(title="CheckRate — Deposit Rate Dashboard",
+              docs_url="/docs" if _docs else None,
+              redoc_url="/redoc" if _docs else None,
+              openapi_url="/openapi.json" if _docs else None)
 
 # บรรทัดแรกของ log ทุกครั้งที่เว็บบูต — ตอบ "คอนเทนเนอร์ที่รันอยู่เป็นโค้ดชุดไหน" ได้จาก log อย่างเดียว
 # โดยไม่ต้องเปิดเว็บ (deploy บน NAS แล้ว restart loop จะเห็นตรงนี้ก่อนใครเพื่อน)
@@ -1069,15 +1080,13 @@ def api_test_email():
     return {"ok": ok, "output": out, "recipients": da.get_recipients()}
 
 
+# สาธารณะ แต่ตอบแค่ status — ห้ามใส่เวอร์ชัน/commit/เวลา (docker healthcheck, update.sh, CI ดูแค่ status code)
 @app.get("/api/health")
 def health():
-    b = version.build_info()
-    return {"status": "ok", "time": datetime.now().isoformat(timespec="seconds"),
-            "version": b["version"], "commit": b["commit"]}
+    return {"status": "ok"}
 
 
-# สาธารณะโดยตั้งใจ — เป็นข้อมูลเดียวกับที่ footer ของทุกหน้าแสดงอยู่แล้ว และต้องยิงได้จากสคริปต์
-# deploy/monitor ภายนอกที่ไม่มี session (ใช้ยืนยันว่าคอนเทนเนอร์ที่รันอยู่เป็นโค้ดชุดใหม่จริง)
-@app.get("/api/version")
+# ต้อง login — update.sh/CI ตรวจ commit จากบรรทัดแรกของ log ตอนบูตแทน (docker logs)
+@app.get("/api/version", dependencies=[Depends(auth.require_admin_api)])
 def api_version():
     return version.build_info()

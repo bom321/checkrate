@@ -288,7 +288,8 @@ wait_healthy() {
             # ของเก่ายังรันอยู่โดยไม่มีใครรู้เพราะ health check ผ่านเหมือนกันทุกประการ)
             # **ยังคงเป็นแค่ ⚠️ ไม่ใช่ die** — CI มี smoke test ที่ครอบเคสนี้ให้แล้ว และการ die ตรงนี้
             # จะไปสั่งถอยกลับในขั้น 8 ทั้งที่เว็บตอบเป็นปกติดี
-            RUNNING_VER="$(curl -fsS "http://127.0.0.1:${HOST_WEB_PORT}/api/version" 2>/dev/null || true)"
+            # /api/version ต้อง login แล้ว — อ่านจากบรรทัด "CheckRate v… (commit)" ที่เว็บ log ตอนบูตแทน
+            RUNNING_VER="$(docker logs "$CONTAINER" 2>&1 | grep -F 'CheckRate v' | tail -1 || true)"
             log "   เวอร์ชันที่เว็บรายงาน: ${RUNNING_VER:-(อ่านไม่ได้)}"
             case "$RUNNING_VER" in
                 *"$APP_COMMIT"*) : ;;

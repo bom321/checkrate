@@ -95,11 +95,12 @@ jobs:
               sleep 2
           done
 
-          VER="$(curl -fsS http://127.0.0.1:8080/api/version)"
+          # /api/version ต้อง login — อ่านจากบรรทัด log ตอนบูตแทน
+          VER="$(docker logs checkrate-ci 2>&1 | grep -F 'CheckRate v' | tail -1)"
           echo "เวอร์ชันที่เว็บรายงาน: ${VER}"
           case "$VER" in
               *"$APP_COMMIT"*) echo "✅ commit ตรงกับที่ build (${APP_COMMIT})" ;;
-              *) echo "❌ /api/version ไม่มี ${APP_COMMIT} — สายส่งป้ายเวอร์ชันขาดตอน"; exit 1 ;;
+              *) echo "❌ log ตอนบูตไม่มี ${APP_COMMIT} — สายส่งป้ายเวอร์ชันขาดตอน"; exit 1 ;;
           esac
 
       - name: log ของคอนเทนเนอร์ (เมื่อพัง)

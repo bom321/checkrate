@@ -3,8 +3,9 @@
 version.py — เวอร์ชันของแอป + "วันที่แก้ไขล่าสุด" ของโค้ดชุดที่กำลังรันอยู่จริง
 
 ใช้ตอบคำถามเดียว: **เครื่องนี้รันโค้ดชุดไหนอยู่** (หลัง deploy บน NAS แล้วสงสัยว่า git pull ติดจริงไหม)
-โผล่ 3 ที่: footer ของทุกหน้าเว็บ · `GET /api/version` กับ `/api/health` (ยิงจากสคริปต์/ภายนอกได้) ·
-บรรทัด log ตอนเว็บบูต
+โผล่ 3 ที่: footer ของหน้าเว็บ (เฉพาะ admin ที่ login) · `GET /api/version` (ต้อง login — `/api/health`
+สาธารณะแต่ตอบแค่ status ไม่มีเวอร์ชัน) · บรรทัด log ตอนเว็บบูต (`scripts/update.sh` กับ CI ตรวจ commit
+จากบรรทัดนี้ผ่าน `docker logs`)
 
 `VERSION` เป็นเลขที่ **ตั้งด้วยมือ** — bump ตอนออกเวอร์ชันใหม่ (semantic: major.minor.patch)
 ส่วน commit/วันที่ หามาให้เองตามลำดับนี้ (ตัวแรกที่ได้ผลชนะ):
@@ -63,7 +64,8 @@ from datetime import datetime
 #   1.2.3 BBL: สแกน 1 บิตทำให้ OCR อ่านเลขข้อหัวหมวด "9. ประจำ" เป็น "อ ." — ตัดขยะนั้นก่อนเทียบ skeleton (ประกาศ 19 พ.ย. 2569)
 #   1.2.4 backfill เซฟ parse cache ระหว่างรอบ (ทุก 5 ไฟล์ที่อ่านใหม่ · merge กับ cache เดิม) — ถูกฆ่ากลางคันแล้วผล OCR ไม่หายหมด
 #   1.2.5 อีเมลแจ้งประกาศใหม่ของ BBL เตือนให้เทียบ PDF ซ้ำเมื่อไฟล์สแกนเป็นขาว-ดำ 1 บิต/ความละเอียดต่ำ (hook scan_notice)
-VERSION = "1.2.5"
+#   1.2.6 ความปลอดภัย: ปิด /docs /redoc /openapi.json (เปิดด้วย ENABLE_DOCS=1) · /api/health ตอบแค่ status · /api/version ต้อง login · footer โชว์เวอร์ชันเฉพาะ admin
+VERSION = "1.2.6"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(APP_DIR)          # .../CheckRate

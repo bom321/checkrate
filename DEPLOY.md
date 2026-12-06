@@ -280,13 +280,13 @@ commit ที่พังจะถูกจดไว้ในไฟล์ `.depl
 ### ป้ายเวอร์ชัน — ตรวจว่าเว็บที่รันอยู่เป็นโค้ดชุดไหน
 
 ตอน build สคริปต์จะ bake commit + วันที่ commit เข้า image (build args `APP_COMMIT`/`APP_BUILD_DATE`)
-แล้วหลัง deploy จะยิง `/api/version` เทียบให้เองว่า commit ที่เว็บรายงานตรงกับที่เพิ่ง build ไหม —
+แล้วหลัง deploy จะเทียบให้เองว่า (อ่านจากบรรทัดแรกของ `docker logs` เพราะ `/api/version` ต้อง login) commit ที่เว็บรายงานตรงกับที่เพิ่ง build ไหม —
 ถ้าไม่ตรง จะขึ้น ⚠️ ใน log (อาการ "คอนเทนเนอร์เก่ายังรันอยู่โดยไม่มีใครรู้" เพราะ health check ผ่านเหมือนกัน)
 
 ดูเองได้ 3 ทาง:
 
 ```bash
-curl -s http://<NAS-IP>:8080/api/version     # {"version":"1.0.0","commit":"a437a075","date":"...","source":"build"}
+curl -s http://<NAS-IP>:8080/api/version     # ต้อง login ก่อน (ไม่มี session = 401) ·  /api/health ตอบแค่ {"status":"ok"}
 docker logs checkrate | head -5              # บรรทัดแรกตอนบูต: CheckRate v1.0.0 (a437a075) · แก้ไขล่าสุด …
 ```
 

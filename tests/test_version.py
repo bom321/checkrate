@@ -45,18 +45,42 @@ def test_mtime_เป็นทางสุดท้ายเมื่อ_git_ใ
     assert info["label"] == f"v{version.VERSION}"
 
 
-def test_api_version_และ_health(client):
-    v = client.get("/api/version").json()
+def test_api_version_ต้อง_login(client, admin_client):
+    # client กับ admin_client ใช้ instance เดียวกัน — ทดสอบแบบไม่ login ด้วย client ใหม่
+    from fastapi.testclient import TestClient
+    assert TestClient(client.app).get("/api/version").status_code == 401
+    v = admin_client.get("/api/version").json()
     assert v["version"] == version.VERSION
     assert set(v) >= {"version", "commit", "date", "dirty", "source", "label"}
 
-    h = client.get("/api/health").json()
-    assert h["status"] == "ok" and h["version"] == version.VERSION
+
+def test_health_ไม่รั่วข้อมูล(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
 
 
-def test_footer_แสดงเวอร์ชันในทุกหน้า(client):
+def test_docs_ปิดเป็นค่าเริ่มต้น(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_docs_เปิดได้ด้วย_ENABLE_DOCS():
+    from app.web.main import _docs_enabled
+    assert _docs_enabled({}) is False
+    assert _docs_enabled({"ENABLE_DOCS": "1"}) is True
+
+
+def test_footer_ซ่อนเวอร์ชันจากคนทั่วไป(client):
+    from fastapi.testclient import TestClient
+    anon = TestClient(client.app)
     for path in ("/", "/login"):
-        html = client.get(path).text
-        assert f"v{version.VERSION}" in html
-        # ข้อความในป้ายเปลี่ยนเป็น "ปรับปรุงล่าสุด" ตั้งแต่คอมมิต 0cf3831 (base.html) — test ตกค้างอยู่
-        assert "ปรับปรุงล่าสุด" in html
+        html = anon.get(path).text
+        assert f"v{version.VERSION}" not in html
+        assert "ปรับปรุงล่าสุด" not in html
+        assert "ver-pill" not in html
+
+
+def test_footer_แสดงเวอร์ชันให้_admin(admin_client):
+    html = admin_client.get("/").text
+    assert f"v{version.VERSION}" in html
+    assert "ปรับปรุงล่าสุด" in html

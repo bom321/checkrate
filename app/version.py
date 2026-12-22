@@ -65,7 +65,9 @@ from datetime import datetime
 #   1.2.4 backfill เซฟ parse cache ระหว่างรอบ (ทุก 5 ไฟล์ที่อ่านใหม่ · merge กับ cache เดิม) — ถูกฆ่ากลางคันแล้วผล OCR ไม่หายหมด
 #   1.2.5 อีเมลแจ้งประกาศใหม่ของ BBL เตือนให้เทียบ PDF ซ้ำเมื่อไฟล์สแกนเป็นขาว-ดำ 1 บิต/ความละเอียดต่ำ (hook scan_notice)
 #   1.2.6 ความปลอดภัย: ปิด /docs /redoc /openapi.json (เปิดด้วย ENABLE_DOCS=1) · /api/health ตอบแค่ status · /api/version ต้อง login · footer โชว์เวอร์ชันเฉพาะ admin
-VERSION = "1.2.6"
+#   1.2.7 BAY: เว็บกรุงศรีเปลี่ยนลิงก์ประกาศจาก getmedia/ เป็น getContentAsset/ — resolver/discover-year กลับมาหาลิงก์เจอ
+#   1.3.0 อีเมลแจ้งประกาศใหม่ส่งในวันที่มีผล — ฉบับล่วงหน้าค้างไว้ใน <code>_pending_email.json (ทุกธนาคาร) · หน้าเว็บแสดงเฉพาะประกาศที่ถึงวันมีผลแล้ว
+VERSION = "1.3.0"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(APP_DIR)          # .../CheckRate

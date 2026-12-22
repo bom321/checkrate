@@ -59,8 +59,9 @@ def bank_has_csv(code: str) -> bool:
     return os.path.isfile(_csv_path(code))
 
 
-def read_history(code: str) -> list[dict]:
-    """คืนทุกแถวของ CSV (list ของ dict) เรียงตาม effective_date + กันแถวซ้ำ.
+def read_history(code: str, include_future: bool = False) -> list[dict]:
+    """คืนแถวของ CSV (list ของ dict) เรียงตาม effective_date + กันแถวซ้ำ.
+    ประกาศที่วันมีผลยังมาไม่ถึงถูกซ่อน (include_future=True = เอาด้วย ใช้หน้ากรอกค่าเองของ admin)
     ถ้าไม่มีไฟล์ → []. ทนกรณี CSV สลับลำดับ/มีวันที่ซ้ำ (เก็บแถวหลังสุดของแต่ละวันที่)"""
     path = _csv_path(code)
     try:
@@ -75,7 +76,8 @@ def read_history(code: str) -> list[dict]:
         d = (r.get("effective_date") or "").strip()
         if d:
             by_date[d] = r          # วันที่ซ้ำ → เก็บแถวหลังสุด
-    return [by_date[d] for d in sorted(by_date)]
+    today = _today().isoformat()
+    return [by_date[d] for d in sorted(by_date) if include_future or d <= today]
 
 
 def latest_two_rows(code: str) -> tuple[dict | None, dict | None]:
@@ -160,6 +162,8 @@ def list_pdfs_by_year(code: str) -> list[dict]:
             size_kb = round(os.path.getsize(pdf_abspath(code, fname)) / 1024, 1)
         except OSError:
             size_kb = None
+        if m and f"{m.group(1)}-{m.group(2)}-{m.group(3)}" > _today().isoformat():
+            continue            # ยังไม่ถึงวันมีผล — ไฟล์ยังอยู่บนดิสก์ แค่ไม่แสดง
         if m:
             year = m.group(1)
             groups.setdefault(year, []).append(

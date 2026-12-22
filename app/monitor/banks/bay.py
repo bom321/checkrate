@@ -34,6 +34,7 @@ depositor "กองทุน" → คอลัมน์ 5
 
 import io, os, random, re, time
 from datetime import datetime
+from html import unescape
 
 import pdfplumber
 
@@ -508,7 +509,8 @@ def get_effective_date(pdf_bytes: bytes) -> str | None:
 
 # ─────────────────────────── URL discovery ───────────────────────────
 # หน้า https://www.krungsri.com/th/rates/deposit ฝังลิงก์ประกาศไว้ในหน้าเดียวกันเป็น
-# getmedia/<GUID>/<ชื่อไฟล์> — เว็บนี้อยู่หลัง Incapsula เหมือน KTB/SCB แต่เป็นแบบ **สุ่ม/เป็นครั้งคราว**
+# getContentAsset/<GUID>/<GUID>/<ชื่อไฟล์>.pdf?language=th&kic_inline=1 (ธ.ค. 2569 เป็นต้นมา — เดิมเป็น
+# getmedia/<GUID>/<ชื่อไฟล์> ยังรับไว้ทั้งสองแบบ) — เว็บนี้อยู่หลัง Incapsula เหมือน KTB/SCB แต่เป็นแบบ **สุ่ม/เป็นครั้งคราว**
 # (ทดสอบจริง: ยิงติดกันหลายครั้งบางครั้งผ่านตรง ๆ บางครั้งโดนบล็อก) และปลดบล็อกได้ใน **session เดิม**
 # แบบเดียวกับ KTB (ต่างจาก SCB ที่ต้องเปิด session ใหม่) — ยืนยันจากการทดสอบจริงแล้ว หน้า challenge
 # สั้นมาก (~950-1000 ไบต์) เทียบกับหน้าจริง (~540KB) จึงใช้ความยาว response เป็นสัญญาณบล็อกแทนการเช็ค
@@ -531,9 +533,11 @@ _BLOCKED_PAGE_MAX_LEN = 5000  # หน้า challenge จริง ~950-1000 �
 # (deposit-rates-DDMMYYYY-th ตัวเล็ก) ตกไป 21 ไฟล์เงียบ ๆ ตัวอย่างที่เจอจริง:
 #     deposit-rates-20062026-th · Deposit-Rates-06122561-th (ตัวใหญ่) · Deposit-Rates-01042561 (ไม่มี -th)
 #     deposit-rates02012563-th (ไม่มีขีดหน้าวันที่) · deposit-th08022020 (คนละแบบเลย)
-# จึงจับ getmedia link แบบกว้าง ตัด asset รูปทิ้งด้วยนามสกุล แล้วหา DDMMYYYY ในชื่อเอา — กฎนี้ได้
+# จึงจับลิงก์ asset แบบกว้าง ตัด asset รูปทิ้งด้วยนามสกุล แล้วหา DDMMYYYY ในชื่อเอา — กฎนี้ได้
 # 110/110 พอดี ไม่มีตัวปลอมหลุด (ตรงกับจำนวนที่หน้าเว็บประกาศเอง)
-_ANY_MEDIA_RE = re.compile(r"getmedia/([a-f0-9-]{36})/([^'\"?\s>]*)")
+# group: path เต็ม, GUID ของไฟล์, ชื่อไฟล์ล้วน, query · getContentAsset มี GUID ตัวที่สอง (ค่าคงที่ของเว็บ)
+_ANY_MEDIA_RE = re.compile(
+    r"((?:getmedia|getContentAsset)/([a-f0-9-]{36})/(?:[a-f0-9-]{36}/)?([^'\"?\s<>/]*))(\?[^'\"\s<>]*)?")
 _ASSET_EXT_RE = re.compile(r"\.(png|jpg|jpeg|webp|ico|gif|svg|aspx)", re.I)
 _NAME_DATE_RE = re.compile(r"(\d{2})(\d{2})(\d{4})")
 _TOTAL_RE = re.compile(r"_convertDatasource\((\d+)\)")
@@ -580,15 +584,16 @@ def _url_date_from_name(name: str) -> str | None:
 def _links_in_html(html: str) -> list[tuple[str, str]]:
     """คืน [(url, url_date), ...] ของลิงก์ประกาศในหน้าเดียว (เรียงตามลำดับที่ปรากฏ = ใหม่→เก่า)"""
     out, seen = [], set()
-    for guid, name in _ANY_MEDIA_RE.findall(html):
+    for path, guid, name, query in _ANY_MEDIA_RE.findall(html):
         if guid in seen or _ASSET_EXT_RE.search(name):
             continue
         url_date = _url_date_from_name(name)
         if url_date is None:
             continue
         seen.add(guid)
-        # ประกอบ URL จาก "ชื่อจริงที่เจอ" เสมอ ห้ามประกอบชื่อขึ้นมาเอง — ชื่อไม่ได้รูปแบบเดียว
-        out.append((f"{SITE_BASE}/getmedia/{guid}/{name}", url_date))
+        # ประกอบ URL จาก "path จริงที่เจอ" เสมอ ห้ามประกอบชื่อขึ้นมาเอง — ชื่อไม่ได้รูปแบบเดียว
+        # query ในหน้าเป็น &amp; ต้อง unescape ก่อนใช้ · วันที่อ่านจากชื่อไฟล์เท่านั้น (GUID ก็มีเลขติดกันได้)
+        out.append((f"{SITE_BASE}/{path}{unescape(query)}", url_date))
     return out
 
 

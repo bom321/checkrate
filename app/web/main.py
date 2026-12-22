@@ -233,14 +233,14 @@ def _month_options(code: str | None = None) -> list[str]:
     return list(reversed(out))
 
 
-def _month_options_counted(code: str) -> list[dict]:
+def _month_options_counted(code: str, include_future: bool = False) -> list[dict]:
     """ทุกเดือนแบบต่อเนื่อง (ไม่ข้ามเดือนที่ไม่มีประกาศ) พร้อมจำนวนประกาศ — ใหม่ → เก่า
 
     ช่วง = เดือนของประกาศแรกสุด → เดือนล่าสุดที่มีประกาศ หรือเดือนปัจจุบัน (แล้วแต่อันไหนใหม่กว่า)
     เดือนที่ไม่มีประกาศได้ count = 0 แต่ยังต้องเลือกได้ เพราะหน้า bank ยังแสดงอัตราที่ยกมาจากเดือนก่อนได้
     """
     counts: dict[str, int] = {}
-    for r in da.read_history(code):
+    for r in da.read_history(code, include_future):
         m = (r.get("effective_date") or "")[:7]
         if _MONTH_RE.match(m):
             counts[m] = counts.get(m, 0) + 1
@@ -468,12 +468,12 @@ def bank_manual_page(request: Request, code: str, month: str | None = None):
         raise HTTPException(404, f"ไม่พบธนาคาร {code}")
 
     targets = bank.get("rate_targets", [])
-    history = da.read_history(code)   # เก่า → ใหม่ (จาก data_access)
+    history = da.read_history(code, include_future=True)   # เก่า → ใหม่ · admin แก้ฉบับล่วงหน้าได้ก่อนส่งอีเมล
     manual = da.load_manual(code)
 
     # เดือนที่แก้ได้จริง = เดือนที่มีแถวใน CSV เท่านั้น (ต่างจาก bank_detail ที่โชว์เดือนว่างได้
     # เพราะยกค่าจากเดือนก่อนมา — หน้านี้ไม่มีอะไรให้แก้ถ้าเดือนนั้นไม่มีประกาศ)
-    month_options = [o for o in _month_options_counted(bank["code"]) if o["count"] > 0]
+    month_options = [o for o in _month_options_counted(bank["code"], include_future=True) if o["count"] > 0]
     month_values = [o["value"] for o in month_options]
     if month != "all" and not (month and _MONTH_RE.match(month) and month in month_values):
         month = month_values[0] if month_values else "all"

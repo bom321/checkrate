@@ -20,8 +20,9 @@ Flow ร่วม (ไม่มี logic เฉพาะธนาคาร — �
 ค่าทั้งหมด (path/SMTP) อ่านจาก environment variable — ดู common.py
 """
 
-import hashlib, os, sys, time
+import csv, hashlib, json, os, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date
 
 from . import common
 from .common import (
@@ -198,6 +199,100 @@ def _report_error(bank: dict, step: str, message: str, **extra) -> None:
     common.mark_error_email_sent(code, ok)
 
 
+# ─────────────────────────── อีเมลประกาศใหม่: ส่งในวันที่มีผล ───────────────────────────
+# ประกาศที่วันมีผลยังมาไม่ถึง: บันทึก PDF/CSV/result ทันทีตามปกติ แต่จดวันที่ไว้ใน <code>_pending_email.json
+# แล้วรอบแรกที่ถึงวันมีผลค่อยส่ง — เนื้อความสร้างจาก CSV ตอนส่ง (ค่าที่แก้เอง/backfill ระหว่างรอจึงตามไปด้วย)
+def _today() -> str:
+    return date.today().isoformat()
+
+
+def _pending_path(code: str) -> str:
+    return os.path.join(common.OUTPUT_DIR, f"{code.lower()}_pending_email.json")
+
+
+def _load_pending(code: str) -> list[str]:
+    try:
+        with open(_pending_path(code), encoding="utf-8") as f:
+            return [str(d) for d in json.load(f)]
+    except FileNotFoundError:
+        return []
+    except Exception as e:
+        log.error(f"[{code}] อ่านรายการอีเมลค้างส่งไม่ได้: {e}")
+        return []
+
+
+def _save_pending(code: str, dates: list[str]) -> None:
+    path = _pending_path(code)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(sorted(set(dates)), f)
+    os.replace(path + ".tmp", path)
+
+
+def _build_warnings(bank: dict, rates: dict, prev_rates: dict | None, pdf_bytes: bytes | None) -> list[str]:
+    """รายการ "ข้อควรระวัง" ของอีเมล/result ของประกาศหนึ่งฉบับ"""
+    code, targets = bank["code"], bank["rate_targets"]
+    warnings = check_warnings(rates, prev_rates, targets)
+    # target ที่ extract_rates() ข้ามไป (คืน dict แต่ไม่มี key นั้น) — ไม่ใช่ error ระดับไฟล์ (rates ยัง
+    # ไม่ใช่ None) แต่ค่านั้นถูกปล่อยว่างไว้จริง ไม่ได้เดา — generic ทุกธนาคาร ไม่ใช่แค่ BBL (parser ไหน
+    # ก็ข้าม target บางตัวได้เหมือนกัน)
+    missing = [t for t in targets if t["key"] not in rates]
+    if missing:
+        labels = ", ".join(t.get("label", t["key"]) for t in missing)
+        msg = f"อ่านค่าไม่ได้จากประกาศฉบับนี้ ({len(missing)} รายการ): {labels} — ช่องนี้ถูกปล่อยว่างไว้"
+        warnings.insert(0, msg)
+        log.warning(f"[{code}] {msg}")
+
+    # คุณภาพไฟล์ต้นฉบับ (hook ทางเลือกของ bank module — ตอนนี้มี BBL) เตือนให้เทียบ PDF ซ้ำเมื่อสแกนคุณภาพต่ำ
+    notice = banks.scan_notice(pdf_bytes, bank) if pdf_bytes else None
+    if notice:
+        warnings.insert(0, notice)
+        log.warning(f"[{code}] {notice}")
+    return warnings
+
+
+def _send_new_rates_email(bank: dict, eff_date: str, prev_date: str | None, rates: dict,
+                          prev_rates: dict | None, warnings: list[str], pdf_bytes: bytes | None) -> bool:
+    pdf_fname = f"{bank['code'].lower()}_deposit_{eff_date}.pdf"
+    # ต้องรู้ผลก่อนเขียนเนื้อความ: ไฟล์ที่ใหญ่เกิน EMAIL_ATTACH_MAX_MB จะไม่ถูกแนบ (แต่อีเมลยังส่งตามปกติ)
+    # เนื้อความจึงต้องเปลี่ยนตามความจริงข้อนี้ ไม่ใช่เขียนว่า "แนบมาด้วยแล้ว" ไว้ก่อน
+    attach_ok = pdf_bytes is not None and common.attachment_fits(pdf_fname, len(pdf_bytes))
+    subject, html = build_new_rates_email(bank, eff_date, prev_date, rates, prev_rates,
+                                          warnings, pdf_fname, attached=attach_ok)
+    return send_email(subject, html, attachments=[(pdf_fname, pdf_bytes)] if attach_ok else None)
+
+
+def _send_due_emails(bank: dict) -> None:
+    """ส่งอีเมลประกาศที่ค้างไว้และถึงวันมีผลแล้ว — ส่งไม่สำเร็จจะค้างไว้ลองใหม่รอบถัดไป"""
+    code, targets = bank["code"], bank["rate_targets"]
+    pending = _load_pending(code)
+    due = [d for d in pending if d <= _today()]
+    if not due:
+        return
+    pdf_dir, csv_path = get_bank_paths(code)
+    with open(csv_path, encoding="utf-8-sig") as f:
+        rows = {r["effective_date"]: r for r in csv.DictReader(f)}
+    for eff_date in due:
+        row = rows.get(eff_date)
+        if row is None:
+            log.warning(f"[{code}] อีเมลค้างส่งของประกาศ {eff_date}: ไม่มีแถวนี้ใน CSV แล้ว — ยกเลิก")
+        else:
+            prev_date = max((d for d in rows if d < eff_date), default=None)
+            prev_rates = get_prev_rates(rows.get(prev_date), targets)
+            rates = {t["key"]: float(row[t["key"]]) for t in targets if row.get(t["key"])}
+            try:
+                with open(os.path.join(pdf_dir, f"{code.lower()}_deposit_{eff_date}.pdf"), "rb") as f:
+                    pdf_bytes = f.read()
+            except OSError as e:
+                log.warning(f"[{code}] อ่าน PDF ของประกาศ {eff_date} ไม่ได้ ส่งอีเมลโดยไม่แนบ: {e}")
+                pdf_bytes = None
+            log.info(f"[{code}] ถึงวันมีผล {eff_date} — ส่งอีเมลประกาศใหม่ที่ค้างไว้")
+            warnings = _build_warnings(bank, rates, prev_rates, pdf_bytes)
+            if not _send_new_rates_email(bank, eff_date, prev_date, rates, prev_rates, warnings, pdf_bytes):
+                continue
+        pending.remove(eff_date)
+        _save_pending(code, pending)
+
+
 def run_bank(bank: dict):
     code     = bank["code"]
     targets  = bank["rate_targets"]
@@ -207,6 +302,12 @@ def run_bank(bank: dict):
     os.makedirs(pdf_dir, exist_ok=True)
 
     initialize_if_needed(bank, pdf_dir, csv_path)
+
+    # 0. อีเมลค้างส่งที่ถึงวันมีผลแล้ว — ทำก่อนดาวน์โหลด จะได้ส่งแม้เว็บธนาคารล่มในวันนั้น
+    try:
+        _send_due_emails(bank)
+    except Exception:
+        log.exception(f"[{code}] ส่งอีเมลค้างส่งไม่สำเร็จ")
 
     # 1. Download — บาง bank (เช่น KBANK) URL ฝังวันที่ ไม่มี URL ล่าสุดคงที่ ต้อง resolve ก่อน
     try:
@@ -307,22 +408,7 @@ def run_bank(bank: dict):
             return
 
         # 7. Warnings
-        warnings = check_warnings(rates, prev_rates, targets)
-        # target ที่ extract_rates() ข้ามไป (คืน dict แต่ไม่มี key นั้น) — ไม่ใช่ error ระดับไฟล์ (rates ยัง
-        # ไม่ใช่ None) แต่ค่านั้นถูกปล่อยว่างไว้จริง ไม่ได้เดา — generic ทุกธนาคาร ไม่ใช่แค่ BBL (parser ไหน
-        # ก็ข้าม target บางตัวได้เหมือนกัน)
-        missing = [t for t in targets if t["key"] not in rates]
-        if missing:
-            labels = ", ".join(t.get("label", t["key"]) for t in missing)
-            msg = f"อ่านค่าไม่ได้จากประกาศฉบับนี้ ({len(missing)} รายการ): {labels} — ช่องนี้ถูกปล่อยว่างไว้"
-            warnings.insert(0, msg)
-            log.warning(f"[{code}] {msg}")
-
-        # คุณภาพไฟล์ต้นฉบับ (hook ทางเลือกของ bank module — ตอนนี้มี BBL) เตือนให้เทียบ PDF ซ้ำเมื่อสแกนคุณภาพต่ำ
-        notice = banks.scan_notice(pdf_bytes, bank)
-        if notice:
-            warnings.insert(0, notice)
-            log.warning(f"[{code}] {notice}")
+        warnings = _build_warnings(bank, rates, prev_rates, pdf_bytes)
 
         # สรุปปัญหาของประกาศฉบับนี้บรรทัดเดียว รูปแบบเดียวกับสรุปท้ายรอบของ backfill_bank() เป๊ะ
         _log_issue_line(code, eff_date, parsed_missing, manual_applied, tally.get(eff_date, 0))
@@ -333,15 +419,12 @@ def run_bank(bank: dict):
                      prev_rates=prev_rates, changes=changes, warnings=warnings,
                      pdf_filename=pdf_fname)
 
-        # แนบ PDF ประกาศไปกับอีเมลด้วย — จุดนี้จุดเดียวเท่านั้นที่ "มีประกาศใหม่จริง" และมี pdf_bytes อยู่ในมือ
-        # แล้วจากขั้นตอนที่ 5 (ไม่ต้องอ่านไฟล์ซ้ำจากดิสก์) ส่วน --backfill ไม่ส่งอีเมลอยู่แล้วจึงไม่มีไฟล์แนบ
-        # เช่นเดียวกับอีเมล error/test/OTP ที่ไม่เคยส่ง attachments เข้ามา
-        # ต้องรู้ผลก่อนเขียนเนื้อความ: ไฟล์ที่ใหญ่เกิน EMAIL_ATTACH_MAX_MB จะไม่ถูกแนบ (แต่อีเมลยังส่งตามปกติ)
-        # เนื้อความจึงต้องเปลี่ยนตามความจริงข้อนี้ ไม่ใช่เขียนว่า "แนบมาด้วยแล้ว" ไว้ก่อน
-        attach_ok = common.attachment_fits(pdf_fname, len(pdf_bytes))
-        subject, html = build_new_rates_email(bank, eff_date, latest_date, rates, prev_rates,
-                                              warnings, pdf_fname, attached=attach_ok)
-        send_email(subject, html, attachments=[(pdf_fname, pdf_bytes)] if attach_ok else None)
+        # อีเมลส่งในวันที่มีผล — ฉบับล่วงหน้าจดค้างไว้ ให้ _send_due_emails() ส่งเมื่อถึงวัน
+        if eff_date > _today():
+            _save_pending(code, _load_pending(code) + [eff_date])
+            log.info(f"[{code}] ประกาศมีผล {eff_date} — จะส่งอีเมลในวันนั้น")
+        else:
+            _send_new_rates_email(bank, eff_date, latest_date, rates, prev_rates, warnings, pdf_bytes)
         log.info(f"[{code}] Done.")
 
 # ─────────────────────────── Backfill ───────────────────────────

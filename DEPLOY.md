@@ -325,6 +325,7 @@ cd checkrate && cp .env.example .env    # แล้วแก้ .env ตาม�
 |---|---|---|
 | **User** | `bom321` — **ไม่ใช่ `root`** | ⭐ สคริปต์นี้ไม่ต้องใช้สิทธิ์ root เลย (`bom321` อยู่ในกลุ่ม `docker` แล้ว) การรันเป็น root ทำให้ไฟล์ที่ถูกสร้างใหม่บนโฟลเดอร์ ACL กลายเป็นของ root ที่ผู้ใช้ปกติแตะไม่ได้ — **นี่คือสาเหตุที่ git repo บน NAS พังมาแล้วครั้งหนึ่ง** |
 | **Settings → Send run details by email** | ✅ เปิด | ไม่เปิด = deploy พังแล้วไม่มีใครรู้ สคริปต์ `exit 1` เงียบ ๆ ส่วนเว็บก็ยังรันเวอร์ชันเก่าต่อไปเหมือนไม่มีอะไรเกิดขึ้น |
+| **Send run details only when the script terminates abnormally** | ✅ เปิด | ได้เมลเฉพาะตอนอัปเดตสำเร็จหรือล้มเหลว — ไม่มี commit ใหม่จบด้วย `0` (เงียบ) · มี commit ใหม่ขึ้นสำเร็จจบด้วย `10` (DSM แสดงเป็น Interrupted แต่ **ไม่ใช่ error**) · ล้มเหลวจบด้วย `1` |
 | **Run command** | `sh /volume1/bom321/Work/deposit-rate/docker/checkrate/scripts/update.sh` | |
 
 **สร้าง 2 task:**
@@ -353,6 +354,8 @@ cd checkrate && cp .env.example .env    # แล้วแก้ .env ตาม�
 - ถ้ามีไฟล์ที่ถูกแก้ค้างไว้บน NAS (`git status` ไม่สะอาด) หรือโค้ดแตกสายจาก `origin/main` สคริปต์จะ
   **หยุดพร้อมบอกเหตุผล ไม่ทับของเดิม** ต้องเข้าไปเก็บกวาดเองก่อน — รวมถึงไฟล์อย่าง
   `docker-compose.override.yml` ที่เคยสร้างไว้แก้ปัญหาเฉพาะหน้า ต้องลบทิ้งเมื่อทางแก้เข้า git แล้ว
+- ถ้า Docker ยังไม่พร้อม (task รันตอน NAS เพิ่งบูต) สคริปต์จะรอสูงสุด 15 นาทีก่อนเริ่ม ปรับได้ด้วย env
+  `DOCKER_WAIT_SEC` — เกินแล้วจึงจบด้วย error พร้อมข้อความจาก docker
 - ถ้าเว็บไม่ตอบใน 90 วิ จะ dump `docker logs` 30 บรรทัดล่าสุด + พิมพ์คำสั่ง rollback ให้ แล้ว exit code 1
   (สคริปต์เลิกรอทันทีถ้าเห็นว่า `RestartCount` เกิน 2 = บูตแล้วตายซ้ำ ๆ ไม่ใช่แค่บูตช้า)
 - image ของเวอร์ชันก่อนหน้าถูก tag ไว้เป็น `checkrate:previous` และ **ไม่ถูก `docker image prune` ลบทิ้ง**

@@ -32,6 +32,7 @@ LOG_FILE="${PROJECT_DIR}/update.log"
 FAILED_FILE="${PROJECT_DIR}/.deploy_failed"
 BRANCH="${BRANCH:-main}"
 CONTAINER="checkrate"
+DOCKER_WAIT_SEC="${DOCKER_WAIT_SEC:-900}"   # รอ Docker พร้อมสูงสุด 15 นาที (วัดจริงหลัง NAS บูต: ~6-7 นาที)
 HEALTH_RETRIES=45          # เช็ค health ทุก 2 วิ รวมสูงสุด ~90 วิ (image build เสร็จแล้ว แค่รอ uvicorn ขึ้น)
 
 log() {
@@ -71,6 +72,20 @@ log "เริ่มอัปเดต CheckRate ที่ ${PROJECT_DIR}"
 # ── 1. ตรวจของที่ต้องมีก่อน ──
 command -v git >/dev/null 2>&1 || die "ไม่พบคำสั่ง git (ติดตั้ง Git Server จาก Package Center)"
 command -v docker >/dev/null 2>&1 || die "ไม่พบคำสั่ง docker"
+
+# task ที่รันตอน NAS บูตมาถึงตรงนี้ก่อน Docker พร้อมหลายนาที — เจอจริง ธ.ค. 2569: คำสั่ง docker ล้มทันที
+# กลายเป็นอีเมล "build ไม่สำเร็จ" เกือบทุกเช้า ทั้งที่โค้ดและ image ไม่มีอะไรพัง
+DOCKER_DEADLINE=$(( $(date +%s) + DOCKER_WAIT_SEC ))
+DOCKER_WAITED=0
+until DOCKER_ERR="$(docker ps -q 2>&1 >/dev/null)"; do
+    [ "$(date +%s)" -lt "$DOCKER_DEADLINE" ] \
+        || die "Docker ไม่พร้อมภายใน ${DOCKER_WAIT_SEC} วิ — ${DOCKER_ERR}"
+    [ "$DOCKER_WAITED" = "1" ] || log "Docker ยังไม่พร้อม (NAS เพิ่งบูต?) — รอสูงสุด ${DOCKER_WAIT_SEC} วิ"
+    DOCKER_WAITED=1
+    sleep 5
+done
+[ "$DOCKER_WAITED" = "0" ] || log "✅ Docker พร้อมแล้ว"
+
 [ -d .git ] || die "โฟลเดอร์นี้ไม่ใช่ git repo — สคริปต์นี้อัปเดตด้วย git pull เท่านั้น"
 [ -f .env ] || die "ไม่พบไฟล์ .env (คัดลอกจาก .env.example แล้วใส่ค่าจริงก่อน)"
 
@@ -315,6 +330,11 @@ if wait_healthy; then
     log "✅ อัปเดตเสร็จ"
     rm -f "$FAILED_FILE" 2>/dev/null || true          # deploy สำเร็จแล้ว ล็อกของรอบก่อนหมดหน้าที่
     docker image prune -f >/dev/null 2>&1 || true     # เก็บกวาด image เก่าที่ไม่มีใครอ้างถึง (ตัว :previous มี tag จึงรอด)
+    # DSM ตั้งให้ส่งเมลเฉพาะตอนจบผิดปกติ — มี commit ใหม่ขึ้นจริงจึงต้องจบด้วยรหัสที่ไม่ใช่ 0 ถึงจะมีเมลแจ้ง
+    if [ "$BEFORE" != "$AFTER" ]; then
+        log "🎉 อัปเดตเป็นเวอร์ชันใหม่สำเร็จ (${APP_COMMIT}) — จบด้วยรหัส 10 เพื่อให้ DSM ส่งเมลแจ้ง ไม่ใช่ error"
+        exit 10
+    fi
     exit 0
 fi
 
